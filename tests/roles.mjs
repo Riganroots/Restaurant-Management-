@@ -13,3 +13,38 @@ assert.equal((await request(kitchen,'/api/action'+b,'POST',{version:1,action:'ad
 let o=await (await request(owner,'/api/state'+b)).json();assert.equal(o.data.orders[0].paid,true);assert.equal(o.data.orders[0].paidBy,'cashier');assert.equal(o.data.orders[0].createdBy,'waiter');assert.ok(o.data.orders[0].cost>0);
 assert.equal((await request(owner,'/api/employees','POST',{email:waiter,name:'waiter',role:'waiter',branch:'Baniyatar',active:false})).status,200);assert.equal((await request(waiter,'/api/me')).status,403);
 console.log('Passed roles, branch isolation, enrollment/revocation, order/KOT/payment, protected cost data');
+// Phase 1 regression: append new KOT, pending edits, cancellation, split payments.
+const action=(email,args)=>request(email,'/api/action'+b,'POST',args);
+const read=async()=> (await (await request(owner,'/api/state'+b)).json());
+let stateBefore=await read(),v=stateBefore.version;
+assert.equal((await action(owner,{version:v,action:'order',items:[{id:8,qty:1}],type:'Dine-in',table:'4'})).status,200);
+let s=await read(),id=s.data.orders.at(-1).id;assert.equal(s.data.orders.at(-1).kots.length,1);
+assert.equal((await action(owner,{version:s.version,action:'order',items:[{id:9,qty:1}],type:'Dine-in',table:'4'})).status,400);
+assert.equal((await action(owner,{version:s.version,action:'edit',id,items:[{id:8,qty:2}]})).status,200);
+s=await read();let order=s.data.orders.at(-1);assert.equal(order.total,480);assert.equal(order.kots.length,1);let editKOT=order.kots[0].id;
+assert.equal((await action(kitchen,{version:s.version,action:'advance',id,ticketId:editKOT})).status,200);
+s=await read();assert.equal((await action(owner,{version:s.version,action:'edit',id,items:[{id:8,qty:1}]})).status,400);
+assert.equal((await action(owner,{version:s.version,action:'append',id,items:[{id:9,qty:1}]})).status,200);
+s=await read();order=s.data.orders.at(-1);assert.equal(order.total,660);assert.equal(order.kots.length,2);assert.equal(order.kots[0].status,'Preparing');assert.equal(order.kots[1].status,'Pending');assert.equal(order.kots[1].items[0].name,'Americano');
+let kitchenState=await (await request(kitchen,'/api/state'+b)).json(),ko=kitchenState.data.orders.find(o=>o.id===id);assert.equal(ko.kots[1].items[0].price,undefined);assert.equal(ko.kots[1].items[0].unitCost,undefined);
+assert.equal((await action(cashier,{version:s.version,action:'pay',id,amount:200,method:'Cash'})).status,200);
+s=await read();order=s.data.orders.at(-1);assert.equal(order.paid,false);assert.equal(order.payments[0].amount,200);
+assert.equal((await action(owner,{version:s.version,action:'cancel',id,reason:'Guest changed mind'})).status,400);
+assert.equal((await action(cashier,{version:s.version,action:'pay',id,amount:461,method:'Fonepay QR'})).status,400);
+assert.equal((await action(cashier,{version:s.version,action:'pay',id,amount:460,method:'Fonepay QR'})).status,200);
+s=await read();order=s.data.orders.at(-1);assert.equal(order.paid,true);assert.equal(order.method,'Split');assert.equal(order.payments.length,2);
+const beforeCancel=s.data.stock.find(x=>x.id===0).qty;
+assert.equal((await action(owner,{version:s.version,action:'order',items:[{id:8,qty:1}],type:'Dine-in',table:'5'})).status,200);
+s=await read();let cancelId=s.data.orders.at(-1).id;
+assert.equal((await action(cashier,{version:s.version,action:'cancel',id:cancelId,reason:'Not allowed'})).status,403);
+assert.equal((await action(owner,{version:s.version,action:'cancel',id:cancelId,reason:'Customer cancelled'})).status,200);
+s=await read();assert.equal(s.data.orders.at(-1).status,'Cancelled');assert.ok(Math.abs(s.data.stock.find(x=>x.id===0).qty-beforeCancel)<1e-8);assert.equal(s.data.orders.at(-1).wasteCost,0);
+// Mixed cancellation: restore only newly pending ingredients, preserve prepared ingredient consumption.
+assert.equal((await action(owner,{version:s.version,action:'order',items:[{id:8,qty:1}],type:'Dine-in',table:'6'})).status,200);
+s=await read();let mix=s.data.orders.at(-1).id;
+assert.equal((await action(kitchen,{version:s.version,action:'advance',id:mix,ticketId:1})).status,200);
+s=await read();let preparedQty=s.data.stock.find(x=>x.id===0).qty;
+assert.equal((await action(owner,{version:s.version,action:'append',id:mix,items:[{id:9,qty:1}]})).status,200);
+s=await read();assert.equal((await action(owner,{version:s.version,action:'cancel',id:mix,reason:'Order cancelled during preparation'})).status,200);
+s=await read();assert.ok(Math.abs(s.data.stock.find(x=>x.id===0).qty-preparedQty)<1e-8);assert.ok(s.data.orders.at(-1).wasteCost>0);
+console.log('Passed Phase 1: separate addition KOTs, pending edits, permission-checked cancellations, selective stock restoration, split-payment balances and protected nested KOT data.');
