@@ -1,0 +1,11 @@
+import {runInNewContext} from 'node:vm';
+import {readFileSync,writeFileSync,mkdirSync,readdirSync,cpSync,rmSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+const ownerHash=process.env.OWNER_EMAIL_SHA256?.toLowerCase(),projectId=process.env.SITE_PROJECT_ID;
+if(!/^[a-f0-9]{64}$/.test(ownerHash||'')||!projectId||!process.env.SITE_ORIGIN)throw new Error('Set OWNER_EMAIL_SHA256, SITE_PROJECT_ID, and SITE_ORIGIN.');
+execFileSync('python3',['scripts/generate-qr.py'],{stdio:'inherit'});
+rmSync('dist',{recursive:true,force:true});mkdirSync('dist/server',{recursive:true});mkdirSync('dist/.openai',{recursive:true});writeFileSync('dist/.openai/hosting.json',JSON.stringify({project_id:projectId,d1:'DB'},null,2));cpSync('drizzle','dist/drizzle',{recursive:true});
+const html=readFileSync('web/index.html','utf8');const seed=runInNewContext(html.slice(html.indexOf('const baseMenu'),html.indexOf('let legacy='))+';seed()');
+const assets={html,seed,ownerHash,qr:Object.fromEntries(readdirSync('web/qr').map(n=>['/qr/'+n,readFileSync('web/qr/'+n).toString('base64')]))};
+const api=readFileSync('worker/api.mjs','utf8');writeFileSync('dist/server/index.js',api+'\nexport default handler('+JSON.stringify(assets)+');\n');
+console.log('Generated deployment build in dist/.');

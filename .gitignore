@@ -1,0 +1,10 @@
+dist/
+.env
+.env.*
+!.env.example
+.openai/hosting.json
+worker/owner.json
+web/qr/
+node_modules/
+__pycache__/
+.venv/
