@@ -80,3 +80,37 @@ s=await read();shift=s.data.shifts.find(x=>x.id===shift.id);assert.equal(shift.s
 assert.equal((await action(cashier,{version:s.version,action:'close_shift',shiftId:shift.id,counted:1275})).status,400);
 let kdata=await(await request(kitchen,'/api/state'+b)).json();assert.equal(kdata.data.shifts.length,0);assert.ok(!kdata.data.orders.some(o=>o.id===sourceId));
 console.log('Passed Phase 2: free-table transfers, stock-neutral merge, approved discounts, shift enforcement, cash/noncash totals, discrepancy and branch/role isolation.');
+// Phase 3: count variance, expiry batches, partial receipt and supplier ledger.
+const inv=async(args,expected=200,email=owner)=>{let current=await read();assert.equal((await action(email,{version:current.version,...args})).status,expected);return await read()};
+s=await inv({action:'stock_create',name:'Test cream',unit:'L',qty:2,min:1,cost:100});
+let stockId=s.data.stock.at(-1).id;
+await inv({action:'stock_waste',stockId,qty:1,reason:'Not authorized'},403,cashier);
+s=await inv({action:'supplier_add',name:'Test dairy',contact:'5550100'});let supplierId=s.data.suppliers.at(-1).id;
+s=await inv({action:'po_create',stockId,supplierId,qty:10,cost:120});let poId=s.data.purchaseOrders.at(-1).id;
+await inv({action:'po_receive',poId,qty:11,expiry:'2099-01-01',payment:'Outstanding'},400);
+await inv({action:'po_receive',poId,qty:4,expiry:'2000-01-01',payment:'Outstanding'},400);
+s=await inv({action:'po_receive',poId,qty:4,expiry:'2099-01-01',payment:'Outstanding'});
+let cream=s.data.stock.find(x=>x.id===stockId);assert.equal(cream.qty,6);assert.equal(cream.lots.find(l=>l.expiry==='2099-01-01').qty,4);assert.equal(s.data.purchaseOrders.at(-1).status,'Part received');
+let receipt=s.data.purchases.at(-1);assert.equal(receipt.total,480);
+s=await inv({action:'supplier_payment',purchaseId:receipt.id,amount:200,method:'Cash'});assert.equal(s.data.purchases.at(-1).paidAmount,200);await inv({action:'supplier_payment',purchaseId:receipt.id,amount:281,method:'Cash'},400);
+s=await inv({action:'supplier_payment',purchaseId:receipt.id,amount:280,method:'Bank transfer'});assert.equal(s.data.purchases.at(-1).payment,'Paid');
+s=await inv({action:'stock_count',stockId,qty:7,reason:'Physical recount'});assert.equal(s.data.stockLog.at(-1).delta,1);
+let lotId=s.data.stock.find(x=>x.id===stockId).lots.find(l=>l.expiry==='2099-01-01').id;
+s=await inv({action:'stock_waste',stockId,qty:1,lotId,reason:'Damaged package'});assert.equal(s.data.stock.find(x=>x.id===stockId).qty,6);assert.equal(s.data.stockLog.at(-1).delta,-1);
+s=await inv({action:'po_cancel',poId,reason:'Supplier discontinued remainder'});assert.equal(s.data.purchaseOrders.at(-1).status,'Cancelled');
+const transfer=(email,version,qty)=>request(email,'/api/stock-transfer'+b,'POST',{version,stockId,to:'Samakhusi',qty,reason:'Outlet restock'});
+assert.equal((await transfer(cashier,s.version,2)).status,403);assert.equal((await transfer(owner,s.version-1,2)).status,409);assert.equal((await transfer(owner,s.version,2)).status,200);
+s=await read();let dest=await(await request(owner,'/api/state?branch=Samakhusi')).json(),targetCream=dest.data.stock.find(x=>x.name==='Test cream');assert.equal(targetCream.qty,2);assert.equal(targetCream.lots[0].expiry,'2099-01-01');assert.equal(s.data.stock.find(x=>x.id===stockId).qty,4);assert.equal(dest.data.transfers.at(-1).id,s.data.transfers.at(-1).id);
+assert.equal((await transfer(owner,s.version,1)).status,200);s=await read();dest=await(await request(owner,'/api/state?branch=Samakhusi')).json();assert.equal(dest.data.stock.find(x=>x.name==='Test cream').qty,3);assert.equal(s.data.stock.find(x=>x.id===stockId).qty,3);
+let restricted=await(await request(cashier,'/api/state'+b)).json();assert.equal(restricted.data.suppliers.length,0);assert.equal(restricted.data.stockLog.length,0);assert.equal(restricted.data.transfers.length,0);
+console.log('Passed Phase 3: expiry validation, count and waste, partial purchase receipt, supplier payments, atomic transfers and permission checks.');
+// FEFO: force a previously received batch to age and verify expiry blocking/restoration.
+let tracked=s.data.stock.find(x=>x.id===0);
+tracked.qty=3;tracked.lots=[{id:'past',qty:1,expiry:'2000-01-01'},{id:'soon',qty:1,expiry:'2098-01-01'},{id:'later',qty:1,expiry:'2099-01-01'}];
+sql.prepare('UPDATE branch_state SET data=? WHERE branch=?').run(JSON.stringify(s.data),'Baniyatar');
+s=await inv({action:'order',items:[{id:8,qty:1}],type:'Takeaway',table:''});
+let recent=s.data.orders.at(-1),used=recent.items[0].allocations['0'];assert.equal(used[0].lotId,'soon');let q=used[0].qty;
+s=await inv({action:'cancel',id:recent.id,reason:'Guest changed mind'});assert.equal(s.data.stock.find(x=>x.id===0).lots.find(l=>l.id==='soon').qty,1);
+tracked=s.data.stock.find(x=>x.id===0);tracked.qty=1;tracked.lots=[{id:'past',qty:1,expiry:'2000-01-01'}];sql.prepare('UPDATE branch_state SET data=? WHERE branch=?').run(JSON.stringify(s.data),'Baniyatar');
+await inv({action:'order',items:[{id:8,qty:1}],type:'Takeaway',table:''},400);
+console.log('Passed FEFO: expired lot excluded, exact batch restored on cancellation, expired-only order blocked.');
