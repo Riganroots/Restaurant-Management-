@@ -35,11 +35,19 @@ GitHub is for version control; commits here do not automatically deploy the exis
 - Owner or manager cancellation requires a reason; pending inventory is restored, prepared ingredients are retained as estimated wastage. Changes are locked after payment starts.
 - Split payments by amount and payment method; receipts are generated only after full settlement. Reports count each actual recorded payment. Separate per-person invoices are not yet implemented.
 
+## Phase 2 development (0.6.0)
+
+- Transfer an unpaid dine-in order to a free table; server rejects occupied destinations.
+- Owner/manager can merge two unpaid, undiscounted bills. All kitchen ticket states and item/stock costs are preserved, with source order cross-references; no stock is deducted again.
+- Manager-controlled fixed or percentage discounts with a reason and an audit entry. Discounts must be less than subtotal; remove before editing or adding items. Payment locks further changes.
+- Cashiers must open a shift (opening float) before recording payments. Close with physically counted cash; expected cash equals opening float plus assigned cash payments. Digital payments are reported separately, and variance is counted minus expected. Managers/owners may record unassigned payments, which appear in a separate section. No cash payouts/refunds yet.
+- Data remains backward-compatible with previous snapshots; no SQL schema migration is required.
+
 ## Remaining Phase 1 backlog
 
 - Live testing for pending edits, additional KOTs and manager cancellation.
-- Merge/transfer tables, split individual invoices and discounts.
-- Cashier shift opening/closing and reconciliation.
+- Test table transfer/merge, discounts and cashier shifts on real devices; separate per-guest invoices.
+- Refunds, cash drawer payouts and manager override for abandoned shifts.
 - Printer/hardware tests, backups, recovery, offline resilience.
 - Test actual staff sign-in and multiple devices during a controlled restaurant pilot.
 

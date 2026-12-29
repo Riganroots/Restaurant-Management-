@@ -17,3 +17,19 @@ await run("(async()=>{document.getElementById('payamount').value='320';document.
 assert.equal(run('db().orders[0].paid'),true);assert.ok(run("document.getElementById('overlay').innerHTML.includes('Fonepay QR')"));
 run("closeModal();navigate('reports')");assert.ok(run("document.getElementById('app').innerHTML.includes('Collected payments')"));assert.equal(run("sum(allPayments(),'amount')"),420);
 console.log('UI/API integration passed: order, table append, separate KOT, split cashier payment, receipt, reports');
+// Owner-led UI workflow for new table and shift controls.
+run("newPos();pickTable('3');add(8,1)");await run('sendOrder()');
+run("closeModal();navigate('orders');transferModal(1002)");assert.ok(run("document.getElementById('overlay').innerHTML.includes('Available destination')"));
+await run("(async()=>{document.getElementById('transferTo').value='4';await transferOrder(1002)})()");
+assert.equal(run("db().orders.find(o=>o.id===1002).table"),'4');
+run("newPos();pickTable('3');add(9,1)");await run('sendOrder()');
+run("navigate('orders');mergeModal(1002)");await run("(async()=>{document.getElementById('mergeTo').value='1003';await mergeOrder(1002)})()");
+assert.equal(run("db().orders.find(o=>o.id===1002).status"),'Merged');assert.equal(run("db().orders.find(o=>o.id===1003).total"),420);assert.equal(run("active().filter(o=>o.id===1002).length"),0);
+run('discountModal(1003)');await run("(async()=>{document.getElementById('discountKind').value='percent';document.getElementById('discountValue').value='10';document.getElementById('discountReason').value='Pilot discount';await saveDiscount(1003)})()");
+assert.equal(run("db().orders.find(o=>o.id===1003).total"),378);
+run("navigate('shifts');openShiftModal()");await run("(async()=>{document.getElementById('shiftOpening').value='500';await openShift()})()");assert.equal(run('ownShift().opening'),500);
+run('payModal(1003)');await run("(async()=>{document.getElementById('payamount').value='378';document.getElementById('method').value='Cash';await pay(1003)})()");
+run("closeModal();navigate('shifts');closeShiftModal()");assert.equal(run('shiftExpected(ownShift())'),878);
+await run("(async()=>{document.getElementById('shiftCount').value='875';await closeShift()})()");
+assert.equal(run("db().shifts[0].variance"),-3);assert.equal(run('ownShift()'),undefined);
+console.log('UI/API integration passed: table transfer, merged bill balance, manager discount, shift opening, payment and closing variance');
