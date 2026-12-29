@@ -50,3 +50,15 @@ run("purchaseModal('po_receive',db().purchaseOrders[0].id)");
 await run("(async()=>{document.getElementById('pqty').value='2';document.getElementById('pexp').value='2099-01-01';document.getElementById('ppayment').value='Outstanding';await recordPurchase('po_receive',db().purchaseOrders[0].id)})()");
 assert.equal(run('db().purchaseOrders[0].received'),2);assert.equal(run('purchaseBalance(db().purchases[0])'),200);
 console.log('UI/API Phase 3 passed: inventory, count, supplier, purchase order and partial delivery.');
+// Integrated guest browser context: no employee role and no shared staff snapshot.
+let guestNodes={},guestEmail='guest@example.test';
+const guestContext={...context,document:{...context.document,getElementById(id){return guestNodes[id]??={innerHTML:'',textContent:'',value:''}}},location:{search:'?guest=1&branch=Baniyatar&table=12',origin},fetch:async(path,opt={})=>server.fetch(new Request(origin+path,{...opt,headers:{...opt.headers,'oai-authenticated-user-id':'guest-browser-test','oai-authenticated-user-email':guestEmail,origin}}),{DB:db})};
+vm.createContext(guestContext);vm.runInContext(script,guestContext);await new Promise(r=>setTimeout(r,25));
+const guestRun=c=>vm.runInContext(c,guestContext);
+assert.equal(guestRun('person.role'),'guest');assert.ok(guestNodes.app.innerHTML.includes('Send order to staff'));assert.equal(guestRun('db().stock'),undefined);
+guestRun('add(8,1)');await guestRun('submitGuestOrder()');assert.equal(guestRun('db().guestRequests.length'),1);assert.equal(guestRun('db().guestRequests[0].status'),'Pending');let requestId=guestRun('db().guestRequests[0].id');
+await run('loadBranch(branch,true)');run("navigate('customers')");assert.ok(nodes.app.innerHTML.includes('Confirm & send KOT'));await run("reviewGuest('"+requestId+"','accept')");assert.equal(run('db().guestRequests.at(-1).status'),'Accepted');
+await guestRun('loadBranch(branch,true)');assert.equal(guestRun('db().guestRequests[0].progress'),'Pending');assert.equal(guestRun('db().guestRequests[0].status'),'Accepted');
+await guestRun("guestService('Waiter')");await run('loadBranch(branch,true)');assert.ok(nodes.app.innerHTML.includes('Mark handled'));
+let svc=guestRun('db().serviceRequests[0].id');await run("completeService('"+svc+"')");await guestRun('loadBranch(branch,true)');assert.equal(guestRun('db().serviceRequests[0].status'),'Completed');
+console.log('UI/API Phase 4 passed: invited guest menu, order submission, staff approval, scoped progress and waiter request.');

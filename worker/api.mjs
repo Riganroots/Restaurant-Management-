@@ -16,7 +16,7 @@ export function handler(assets) {
  function project(p,u){
   if(u.role==='owner'||u.role==='manager')return p;
   const d=copy(p.data||assets.seed);
-  d.stock=[];d.expenses=[];d.purchases=[];d.stockLog=[];d.suppliers=[];d.purchaseOrders=[];d.transfers=[];d.shifts=u.role==='cashier'?(d.shifts||[]).filter(x=>x.operator===u.email):[];
+  d.guestRequests=guestRole(u)?(d.guestRequests||[]).map(hideActor):[];d.serviceRequests=guestRole(u)?(d.serviceRequests||[]).map(hideActor):[];d.reservations=guestRole(u)?(d.reservations||[]).map(hideActor):[];d.feedback=[];d.stock=[];d.expenses=[];d.purchases=[];d.stockLog=[];d.suppliers=[];d.purchaseOrders=[];d.transfers=[];d.shifts=u.role==='cashier'?(d.shifts||[]).filter(x=>x.operator===u.email):[];
   d.menu=u.role==='kitchen'?[]:d.menu.map(({recipe,...m})=>m);
   d.orders=d.orders.filter(o=>u.role==='cashier'||(u.role==='waiter'&&!o.paid&&!['Cancelled','Merged'].includes(o.status))||(u.role==='kitchen'&&['Pending','Preparing','Ready'].includes(o.status))).map(o=>{
    const {cost,wasteCost,...order}=o;const cleanItem=({recipe,unitCost,allocations,...item})=>item;order.items=o.items.map(cleanItem);if(Array.isArray(o.kots))order.kots=o.kots.map(t=>({...t,items:t.items.map(cleanItem)}));
@@ -85,14 +85,95 @@ export function handler(assets) {
   return 'Invalid inventory action'
  }
  const inventoryActions=['stock_create','stock_count','stock_waste','stock_restock','supplier_add','po_create','purchase_receive','po_receive','po_cancel','supplier_payment'];
- function buildItems(d,input){if(!Array.isArray(input)||!input.length||input.length>100)return null;let items=[],seen=new Set();for(let item of input){let m=d.menu.find(m=>m.id===item.id);if(!m||seen.has(item.id)||!Number.isInteger(item.qty)||item.qty<1||item.qty>100)return null;seen.add(item.id);let recipe=m.recipe||{};let unitCost=Object.entries(recipe).reduce((n,[id,q])=>n+(d.stock.find(x=>x.id==id)?.cost||0)*q,0);items.push({id:m.id,name:m.name,price:m.price,qty:item.qty,station:m.station,recipe:copy(recipe),unitCost})}return items}
+ function buildItems(d,input){if(!Array.isArray(input)||!input.length||input.length>100)return null;let items=[],seen=new Set();for(let item of input){if(!item||typeof item!=='object')return null;let m=d.menu.find(m=>m.id===item.id);if(!m||seen.has(item.id)||!Number.isInteger(item.qty)||item.qty<1||item.qty>100)return null;seen.add(item.id);let recipe=m.recipe||{};let unitCost=Object.entries(recipe).reduce((n,[id,q])=>n+(d.stock.find(x=>x.id==id)?.cost||0)*q,0);items.push({id:m.id,name:m.name,price:m.price,qty:item.qty,station:m.station,recipe:copy(recipe),unitCost})}return items}
  const itemTotal=i=>round(i.reduce((n,m)=>n+m.price*m.qty,0));
  const amountValid=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&Math.abs(round(n)-n)<1e-7&&n<=10000000;
  const openShift=(d,u)=>(d.shifts||[]).find(s=>s.operator===u.email&&s.status==='Open');
  function shiftTotals(d,s){const methods={};for(let o of d.orders)for(let p of payments(o))if(p.shiftId===s.id)methods[p.method]=round((methods[p.method]||0)+p.amount);return {methods,cash:methods.Cash||0,total:round(Object.values(methods).reduce((n,v)=>n+v,0))}}
  const itemCost=i=>i.reduce((n,m)=>n+(m.unitCost||0)*m.qty,0);
  const log=(o,u,kind,details)=>{(o.activity??=[]).push({kind,by:u.name,time:new Date().toISOString(),...details})};
+  const tableValid=t=>/^(?:[1-9]|1[0-2])$/.test(String(t));
+ const pendingGuest=d=>{d.guestRequests??=[];d.serviceRequests??=[];d.reservations??=[];d.feedback??=[];return d};
+ const guestRole=u=>['owner','manager','waiter','cashier'].includes(u.role);
+ const hideActor=({actor,clientKey,...x})=>x;
+ const guestKeyValid=k=>typeof k==='string'&&/^[a-zA-Z0-9-]{16,80}$/.test(k);
+ function guestBill(d,r){let o=d.orders.find(o=>o.id===r.orderId),visited=new Set();while(o?.status==='Merged'&&!visited.has(o.id)){visited.add(o.id);o=d.orders.find(x=>x.id===o.mergedInto)}return o}
+ function guestOrderStatus(d,r){
+  if(r.status!=='Accepted')return r.status;
+  let o=guestBill(d,r);if(!o)return 'Ask staff';
+  if(o.status==='Cancelled')return 'Cancelled';
+  let t=(o.kots||[]).find(t=>t.guestRequestId===r.id);
+  if(!t)return 'Updated by staff — ask staff';
+  return t.status==='Served'&&o.paid?'Settled':t.status;
+ }
+ function guestProjection(p,actor,table){
+  let d=pendingGuest(copy(p.data||assets.seed)),own=d.guestRequests.filter(r=>r.actor===actor),done=own.filter(r=>guestOrderStatus(d,r)==='Settled'),visits=new Set(done.map(r=>guestBill(d,r)?.id)).size;
+  let menu=d.menu.map(m=>({id:m.id,name:m.name,category:m.category,price:m.price,station:m.station,available:Object.entries(m.recipe||{}).every(([id,q])=>{let s=d.stock.find(x=>x.id==id);return s&&((Array.isArray(s.lots)?s.lots.filter(l=>!l.expiry||l.expiry>=localDate()).reduce((n,l)=>n+l.qty,0):s.qty)+1e-7)>=q})}));
+  return {version:p.version,data:{menu,orders:[],purchases:[],guestRequests:own.filter(r=>String(r.table)===table).map(r=>({...hideActor(r),progress:guestOrderStatus(d,r),feedbackGiven:d.feedback.some(f=>f.requestId===r.id)})),serviceRequests:d.serviceRequests.filter(r=>r.actor===actor&&String(r.table)===table).map(hideActor),reservations:d.reservations.filter(r=>r.actor===actor).map(hideActor),visits}};
+ }
+ async function guestIdentity(request){const id=request.headers.get('oai-authenticated-user-id');const email=request.headers.get('oai-authenticated-user-email');return id&&email?await hash('guest:'+id):null}
+ function guestAction(d,a,actor,table){
+  pendingGuest(d);
+  const groups={guest_order:d.guestRequests,guest_service:d.serviceRequests,reservation_request:d.reservations,guest_feedback:d.feedback};
+  let arr=groups[a.action];if(arr){
+   if(!guestKeyValid(a.clientKey))return 'Invalid request reference';
+   if(arr.some(r=>r.actor===actor&&r.clientKey===a.clientKey))return null;
+   if(arr.length>=3000)return 'Request limit reached; please ask staff';
+   const record={id:crypto.randomUUID(),actor,clientKey:a.clientKey,time:new Date().toISOString(),status:'Pending'};
+   if(a.action==='guest_order'){
+    if(d.guestRequests.filter(r=>r.actor===actor&&r.status==='Pending').length>=3||d.guestRequests.filter(r=>r.table===table&&r.status==='Pending').length>=8)return 'Please wait for staff to review previous requests';
+    const items=buildItems(d,a.items);if(!items||items.length>20||items.reduce((n,m)=>n+m.qty,0)>30)return 'Select up to 30 menu items';
+    let probe=copy(d);if(adjustStock(probe,[],copy(items)))return 'One or more ingredients are unavailable; please adjust your order';
+    const clean=items.map(({id,name,qty,price})=>({id,name,qty,price}));
+    if(!Array.isArray(a.items)||a.items.some(x=>x.price!==clean.find(m=>m.id===x.id)?.price))return 'Menu prices changed. Please refresh and confirm the new total';
+    arr.push({...record,table,items:clean,total:itemTotal(clean)});return null
+   }
+   if(a.action==='guest_service'){
+    if(!['Waiter','Bill'].includes(a.kind)||a.kind==='Bill'&&!methods.includes(a.method))return 'Invalid service request';
+    if(arr.some(r=>r.table===table&&r.kind===a.kind&&r.status==='Pending'))return 'A request for this table is already pending';
+    arr.push({...record,table,kind:a.kind,method:a.kind==='Bill'?a.method:null});return null
+   }
+   if(a.action==='reservation_request'){
+    let when=typeof a.when==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(a.when)?Date.parse(a.when+':00+05:45'):NaN;
+    if(!Number.isFinite(when)||new Date(when+345*60000).toISOString().slice(0,16)!==a.when||when<Date.now()+15*60000||when>Date.now()+90*86400000||!Number.isInteger(a.party)||a.party<1||a.party>12||!textValid(a.name,1,80))return 'Choose a valid Nepal date/time within 90 days, party size 1–12 and name';
+    if(arr.filter(r=>r.actor===actor&&['Pending','Confirmed'].includes(r.status)&&r.whenMs>Date.now()).length>=3)return 'You already have three active reservations';
+    arr.push({...record,name:a.name.trim(),party:a.party,when:a.when,whenMs:when});return null
+   }
+   if(a.action==='guest_feedback'){
+    let r=d.guestRequests.find(r=>r.id===a.requestId&&r.actor===actor&&r.table===table);
+    if(!r||!['Served','Settled'].includes(guestOrderStatus(d,r))||arr.some(f=>f.requestId===r.id)||!Number.isInteger(a.rating)||a.rating<1||a.rating>5||typeof a.comment!=='string'||a.comment.length>500)return 'Feedback requires a served order and a rating from 1 to 5';
+    arr.push({...record,status:'Submitted',requestId:r.id,table,rating:a.rating,comment:a.comment.trim()});return null
+   }
+  }
+  if(a.action==='reservation_withdraw'){let r=d.reservations.find(r=>r.id===a.id&&r.actor===actor);if(!r||r.status!=='Pending')return 'Only your pending reservation can be withdrawn';r.status='Cancelled';return null}
+  if(a.action==='guest_withdraw'){let r=d.guestRequests.find(r=>r.id===a.id&&r.actor===actor&&r.table===table);if(!r||r.status!=='Pending')return 'Only your pending order can be withdrawn';r.status='Withdrawn';return null}
+  return 'Invalid guest action';
+ }
+ function staffGuestAction(d,a,u){
+  if(!guestRole(u))return 'Permission denied';pendingGuest(d);
+  if(a.action==='guest_review'){
+   let r=d.guestRequests.find(r=>r.id===a.id);if(!r||r.status!=='Pending')return 'Order request has already been reviewed';
+   if(a.decision==='reject'){r.status='Declined';r.reviewedBy=u.name;return null}
+   if(a.decision!=='accept')return 'Invalid decision';
+   let items=buildItems(d,r.items);if(!items||items.some(m=>m.price!==r.items.find(x=>x.id===m.id)?.price))return 'Menu price or item changed. Decline and ask guest to reorder';
+   let o=d.orders.find(o=>!o.paid&&!['Cancelled','Merged'].includes(o.status)&&o.type==='Dine-in'&&String(o.table)===r.table);
+   let msg=action(d,o?{action:'append',id:o.id,items:r.items}:{action:'order',type:'Dine-in',table:r.table,items:r.items},u);if(msg)return msg;
+   o=o||d.orders.at(-1);let t=tickets(o).at(-1);t.guestRequestId=r.id;t.source='Guest QR';if(!r.orderId&&o.kots.length===1)o.source='Guest QR';r.status='Accepted';r.orderId=o.id;r.ticketId=t.id;r.reviewedBy=u.name;r.reviewedAt=new Date().toISOString();return null
+  }
+  if(a.action==='service_complete'){let r=d.serviceRequests.find(r=>r.id===a.id);if(!r||r.status!=='Pending')return 'Service request is closed';r.status='Completed';r.completedBy=u.name;r.completedAt=new Date().toISOString();return null}
+  if(a.action==='reservation_review'){
+   let r=d.reservations.find(r=>r.id===a.id);if(!r||!['Pending','Confirmed'].includes(r.status))return 'Reservation is closed';
+   if(a.decision==='cancel'){r.status='Cancelled';r.reviewedBy=u.name;return null}
+   if(r.status!=='Pending'||a.decision!=='confirm'||!tableValid(a.table)||r.whenMs<Date.now())return 'Select a valid future reservation and table';
+   if(d.reservations.some(x=>x.id!==r.id&&x.status==='Confirmed'&&x.table===String(a.table)&&Math.abs(x.whenMs-r.whenMs)<90*60000))return 'A confirmed booking overlaps this table (90 minute slot)';
+   r.status='Confirmed';r.table=String(a.table);r.reviewedBy=u.name;return null
+  }
+  return 'Invalid guest management action';
+ }
+ const guestStaffActions=['guest_review','service_complete','reservation_review'];
+
  function action(d,a,u){
+  if(guestStaffActions.includes(a.action))return staffGuestAction(d,a,u);
   const allowed={waiter:['order','append','edit','serve','transfer'],kitchen:['advance','serve'],cashier:['order','append','edit','pay','transfer','open_shift','close_shift'],owner:['order','append','edit','cancel','advance','serve','pay','request','transfer','merge','discount','open_shift','close_shift'],manager:['order','append','edit','cancel','advance','serve','pay','transfer','merge','discount','open_shift','close_shift']};
   if(inventoryActions.includes(a.action))return ['owner','manager'].includes(u.role)?inventoryAction(d,a,u):'Permission denied';
   if(!allowed[u.role]?.includes(a.action))return 'Permission denied';
@@ -111,7 +192,7 @@ export function handler(assets) {
    if(!['Dine-in','Takeaway','Delivery'].includes(a.type)||a.type==='Dine-in'&&!/^(?:[1-9]|1[0-2])$/.test(String(a.table)))return 'Invalid order';
    if(a.type==='Dine-in'&&d.orders.some(o=>!o.paid&&!['Cancelled','Merged'].includes(o.status)&&o.type==='Dine-in'&&String(o.table)===String(a.table)))return 'This table has an open bill. Add items to its existing order.';
    const items=buildItems(d,a.items);if(!items)return 'Invalid menu item or quantity';let error=adjustStock(d,[],items);if(error)return error;
-   const time=new Date().toISOString(),o={id:d.next++,time,type:a.type,table:a.type==='Dine-in'?String(a.table):'—',items,total:itemTotal(items),cost:itemCost(items),status:'Pending',paid:false,payments:[],kots:[{id:1,status:'Pending',items:copy(items),createdAt:time}],source:u.role==='owner'&&a.source==='Guest QR'?'Guest QR':'Staff POS',createdBy:u.name};log(o,u,'order_created',{});d.orders.push(o);return null
+   const time=new Date().toISOString(),o={id:d.next++,time,type:a.type,table:a.type==='Dine-in'?String(a.table):'—',items,total:itemTotal(items),cost:itemCost(items),status:'Pending',paid:false,payments:[],kots:[{id:1,status:'Pending',items:copy(items),createdAt:time}],source:'Staff POS',createdBy:u.name};log(o,u,'order_created',{});d.orders.push(o);return null
   }
   let o=d.orders.find(x=>x.id===a.id);if(!o)return 'Order not found';
   if(['Cancelled','Merged'].includes(o.status))return 'Order is closed';
@@ -170,6 +251,19 @@ export function handler(assets) {
   const u=new URL(request.url),p=u.pathname;
   if(p.startsWith('/api/')){
    try{
+    if(p==='/api/guest'){
+     const actor=await guestIdentity(request);if(!actor)return json({error:'Sign in to use the invited guest menu'},403);
+     const b=u.searchParams.get('branch'),table=u.searchParams.get('table');if(!branches.includes(b)||!tableValid(table))return json({error:'Invalid table or outlet'},400);
+     let current=await snapshot(env.DB,b);if(request.method==='GET')return json(guestProjection(current,actor,table));
+     if(request.method!=='POST')return json({error:'Method not allowed'},405);
+     if(request.headers.get('origin')!==u.origin||!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'Invalid request origin'},403);
+     let raw=await request.text();if(raw.length>20000)return json({error:'Request too large'},413);let a;try{a=JSON.parse(raw)}catch{return json({error:'Invalid request'},400)}
+     if(!a||typeof a!=='object')return json({error:'Invalid request'},400);
+     if(a.version!==current.version)return json(guestProjection(current,actor,table),409);
+     let d=copy(current.data||assets.seed),message=guestAction(d,a,actor,table);if(message)return json({error:message},400);
+     if(!await write(env.DB,b,current.version,d))return json(guestProjection(await snapshot(env.DB,b),actor,table),409);
+     return json(guestProjection({version:current.version+1,data:d},actor,table));
+    }
     const person=await identity(request,env.DB);if(!person)return json({error:'Sign in with an authorized restaurant account'},403);
     if(request.method!=='GET'&&(request.headers.get('origin')!==u.origin||!request.headers.get('content-type')?.startsWith('application/json')))return json({error:'Invalid request origin'},403);
     if(p==='/api/me'&&request.method==='GET')return json(person);
