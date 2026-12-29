@@ -7,8 +7,8 @@ Private pilot for Beans & Barrels. Built to test POS, kitchen tickets, stock/rec
 - HTML/CSS/JS interface and Cloudflare Worker API.
 - D1 schema and migrations; branch data uses version-checked writes and polls approximately every three seconds.
 - Owner, manager, waiter, kitchen and cashier views; staff identity is provided by **private ChatGPT Sites authentication**. Individual employee access and branch roles are enforced on the server.
-- QR table menu is a private owner-led pilot. Payment recording is manual; it does not transfer money. Receipts are demo receipts, not approved tax invoices.
-- Staff device tests, public customer ordering, payment integration, offline mode, printer hardware testing, and production readiness remain pending.
+- QR table menu supports invited signed-in guests using a separate scoped API and staff review queue. Payment recording is manual; it does not transfer money. Receipts are demo receipts, not approved tax invoices.
+- Staff device tests, unauthenticated/public customer ordering, payment integration, offline mode, printer hardware testing, and production readiness remain pending.
 
 ## Repository layout
 
@@ -51,6 +51,15 @@ GitHub is for version control; commits here do not automatically deploy the exis
 - Owner-only outlet transfer atomically updates both branch snapshots with revision checks, batch expiry and matched transfer logs. A destination ingredient is matched by name and unit or created if absent.
 - Reports include recorded stock wastage and physical count losses; count gains do not inflate estimated surplus. No SQL migration is required.
 - Snapshot-based pilot storage and existing privileged full-state editing remain limitations; production requires a normalized transaction ledger, audited access controls, backups and deployment verification. The build/test suite validates SQLite behavior; production D1 and physical workflows have not been tested.
+
+## Phase 4 development (0.8.0)
+
+- Table QR links open an invited guest menu with availability indicators and server-validated prices. Guests only see their own request history; the API uses the trusted hosting identity, never a client-provided customer ID.
+- Staff confirm or decline pending requests. Acceptance creates an order or appends a distinct KOT to the current table bill using existing stock/price/payment safeguards. A copied QR is not proof of physical presence; staff must verify the table before confirmation. Pending requests do not reserve stock.
+- Guest-scoped status tracking, waiter and preferred payment-method bill requests, duplicate protection and staff handling indicators. Payment recording and settlement remain with restaurant staff.
+- Reservation requests use Nepal local time and staff confirmation; a 90-minute overlap check prevents double booking the same table. Capacity and operating hours must be checked manually.
+- Private ratings/comments after service; owner/manager can see feedback summaries. Settled visits count distinct paid bills with a served guest ticket, not spend or redeemable points. Customer photos, rewards/redemption, direct payment, public access, and on-site customer trials are deferred.
+- No SQL migration needed; existing branch snapshots remain compatible. Local SQLite integration tests cover guest isolation and request workflows, but hosted identity, real devices, D1, and live operations need pilot verification.
 
 ## Remaining pilot backlog
 
