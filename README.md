@@ -28,10 +28,17 @@ The build creates `dist/server/index.js`, `dist/.openai/hosting.json`, and the m
 
 GitHub is for version control; commits here do not automatically deploy the existing private Site. The current pilot deployment and live database remain separate. No live data, credentials, owner hash, cloud project ID, or generated deployment assets are stored in this source export.
 
-## Phase 1 backlog
+## Phase 1 development (0.5.0)
 
-- Edit and append to existing table orders, cancellation with audit trail/approval.
-- Merge/transfer tables, split payments and discounts.
+- Existing unpaid table bill: append new items as a separate kitchen ticket, preserving prior preparation status.
+- Edit quantities before any preparation or payment; revisions supersede the earlier pending ticket.
+- Owner or manager cancellation requires a reason; pending inventory is restored, prepared ingredients are retained as estimated wastage. Changes are locked after payment starts.
+- Split payments by amount and payment method; receipts are generated only after full settlement. Reports count each actual recorded payment. Separate per-person invoices are not yet implemented.
+
+## Remaining Phase 1 backlog
+
+- Live testing for pending edits, additional KOTs and manager cancellation.
+- Merge/transfer tables, split individual invoices and discounts.
 - Cashier shift opening/closing and reconciliation.
 - Printer/hardware tests, backups, recovery, offline resilience.
 - Test actual staff sign-in and multiple devices during a controlled restaurant pilot.
