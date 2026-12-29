@@ -43,7 +43,16 @@ GitHub is for version control; commits here do not automatically deploy the exis
 - Cashiers must open a shift (opening float) before recording payments. Close with physically counted cash; expected cash equals opening float plus assigned cash payments. Digital payments are reported separately, and variance is counted minus expected. Managers/owners may record unassigned payments, which appear in a separate section. No cash payouts/refunds yet.
 - Data remains backward-compatible with previous snapshots; no SQL schema migration is required.
 
-## Remaining Phase 1 backlog
+## Phase 3 development (0.7.0)
+
+- Owner/manager-only stock counts and adjustments record quantities, reasons, staff and estimated cost variance.
+- Optional expiry dates per batch, earliest-expiry-first recipe usage, expiry-aware cancellation restoration and expired-stock blocking. Opening legacy stock is explicitly unknown expiry; it must be physically verified.
+- Supplier contacts, one-ingredient purchase orders, partial delivery receipts, cancellation of undelivered remainder, weighted-average costing and partial/manual supplier payment recording. No money is sent by this application.
+- Owner-only outlet transfer atomically updates both branch snapshots with revision checks, batch expiry and matched transfer logs. A destination ingredient is matched by name and unit or created if absent.
+- Reports include recorded stock wastage and physical count losses; count gains do not inflate estimated surplus. No SQL migration is required.
+- Snapshot-based pilot storage and existing privileged full-state editing remain limitations; production requires a normalized transaction ledger, audited access controls, backups and deployment verification. The build/test suite validates SQLite behavior; production D1 and physical workflows have not been tested.
+
+## Remaining pilot backlog
 
 - Live testing for pending edits, additional KOTs and manager cancellation.
 - Test table transfer/merge, discounts and cashier shifts on real devices; separate per-guest invoices.
